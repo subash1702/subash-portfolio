@@ -796,8 +796,9 @@
         const share = vw < 768 ? 0.66 : vw < 1200 ? 0.58 : 0.48;
         gap = vw < 768 ? token('--space-5') : token('--space-9');
 
-        // Card width from viewport width, then capped so image + text
-        // fit the space left under the section heading.
+        // Card width comes from the screen width. The image panel then
+        // flattens from 16:9 towards 21:9 so the larger card still fits
+        // under the heading; only if 21:9 isn't enough does the card shrink.
         const area = stage.parentElement;
         const avail = window.innerHeight - token('--header-h')
           - (area.getBoundingClientRect().top - document.querySelector('.work').getBoundingClientRect().top)
@@ -808,35 +809,22 @@
           cards.forEach(c => { h = Math.max(h, c.querySelector('.cardText').offsetHeight); });
           return h;
         };
-        W = Math.round(Math.min(vw * share, 760));
-        // Very wide, short screens get a wider panel so cards can grow
-        const ratio = vw / vh >= 1.9 ? 1 / 2 : IMG_RATIO;
-        stage.style.setProperty('--img-ratio', ratio === IMG_RATIO ? '16 / 9' : '2 / 1');
-        const fit = w => (avail - textH(w)) / ratio;
-        if (W > fit(W)) W = Math.round(fit(W));
-        if (W > fit(W)) W = Math.round(fit(W));   // second pass: text reflows at the new width
-        // Short, wide screens: keep cards large even if the section runs a little past the fold
-        if (vw >= 1024) W = Math.max(W, Math.round(vw * 0.34));
-        W = Math.max(240, W);
-
-        // Keep the angle between cards fixed so neighbours stay readable,
-        // and grow the cylinder's radius until each neighbour's outer edge
-        // runs past the screen edge. Large screens fill edge to edge.
-        step = (W + gap) / (W * RADIUS_RATIO);
-        const edge = r => {
-          const P = r * 1.5, hw = W * 0.48;
-          const x = r * Math.sin(step) + hw * Math.cos(step);
-          const z = r * (Math.cos(step) - 1) - hw * Math.sin(step);
-          return x * P / (P - z);
-        };
-        const goal = vw / 2 + W * 0.15;
-        R = W * RADIUS_RATIO;
-        if (edge(R) < goal){
-          let lo = R, hi = W * 4;
-          for (let k = 0; k < 24; k++){ const m = (lo + hi) / 2; if (edge(m) < goal) lo = m; else hi = m; }
-          R = hi;
+        const WIDEST = 9 / 21;
+        W = Math.round(Math.min(vw * share, 960));
+        let imgH = Math.min(W * IMG_RATIO, avail - textH(W));
+        if (imgH < W * WIDEST){
+          W = Math.round((avail - textH(W)) / WIDEST);
+          W = Math.round((avail - textH(W)) / WIDEST);   // second pass: text reflows at the new width
+          if (vw >= 1024) W = Math.max(W, Math.round(vw * 0.34)); // keep cards large on short screens
+          W = Math.max(240, W);
+          imgH = Math.max(W * WIDEST, Math.min(W * IMG_RATIO, avail - textH(W)));
         }
-        unit = R * step;             // drag pixels per card (arc length)
+        stage.style.setProperty('--img-ratio', W + ' / ' + Math.round(imgH));
+
+        // Cylinder: fixed radius and spacing, card + one spacing token apart
+        R = W * RADIUS_RATIO;
+        step = (W + gap) / R;        // angle between neighbours (radians)
+        unit = W + gap;              // drag pixels per card
         stage.style.setProperty('--card-w', W + 'px');
         stage.style.setProperty('--persp', Math.round(R * 1.5) + 'px');
 
