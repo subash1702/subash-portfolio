@@ -35,7 +35,7 @@
       --soft:rgba(17,24,39,.04);
       --shadow:0 12px 35px rgba(17,24,39,.10);
       --radius:0px;
-      --max:1100px;
+      --max:1760px;
 
       /* Families */
       --font-display:"Big Shoulders Display","Anton","Arial Narrow",Impact,sans-serif;
@@ -99,6 +99,9 @@
     }
     @media (min-width:768px){
       :root{ --gutter:var(--space-6); --col-gap:var(--space-5); }
+    }
+    @media (min-width:1200px){
+      :root{ --gutter:var(--space-9); }
     }
 
     *{box-sizing:border-box}
@@ -198,7 +201,12 @@
       text-transform:uppercase;
       color:var(--ink);
     }
-    .heroTitle span{display:block}
+    .heroTitle span{display:block; width:max-content; max-width:none}
+    /* JS fits the name to the full column width (one or two lines,
+       whichever is larger without pushing the hero past the screen).
+       The token sizes above are the no-JS fallback. */
+    .heroTitle.is-fit{font-size:var(--hero-fs); line-height:.88}
+    .heroTitle.one-line span{display:inline-block}
 
     /* Lower band: 12-column grid, role left, intro right */
     .heroLower{
@@ -273,7 +281,7 @@
       .heroTitle{font-size:var(--fs-3xl); line-height:var(--lh-3xl)}
     }
     @media (min-width:768px){
-      .hero{padding:var(--space-10) 0}
+      .hero{padding:var(--space-9) 0}
       .heroTitle{
         margin-top:var(--space-6);
         font-size:var(--fs-5xl);
@@ -287,6 +295,10 @@
     }
     @media (min-width:1200px){
       .heroTitle{font-size:var(--fs-6xl); line-height:var(--lh-6xl)}
+    }
+    @media (min-width:1440px){
+      .roleLine{font-size:var(--fs-4xl); line-height:var(--lh-4xl)}
+      .heroSubtitle{font-size:var(--fs-xl); line-height:var(--lh-xl)}
     }
     @media (prefers-reduced-motion:reduce){
       .slideIn{animation:none}
@@ -404,7 +416,7 @@
     .cardImg{
       display:block;
       width:100%;
-      aspect-ratio:16 / 9;
+      aspect-ratio:var(--img-ratio, 16 / 9);
       object-fit:cover;
       background:#f1f1f2;
       -webkit-user-drag:none;
@@ -705,6 +717,45 @@
       roleEl.classList.add("slideIn");
     }
     setTimeout(() => { setInterval(tick, 2200); }, 900);
+
+    /* Fit the hero name to the page: try two lines and one line, keep
+       whichever renders larger while the whole hero still fits the screen. */
+    (function(){
+      const h1 = document.querySelector('.heroTitle');
+      const hero = document.querySelector('.hero');
+      if (!h1 || !hero) return;
+      const LH = 0.88, MIN = 48;
+      function fit(){
+        const root = getComputedStyle(document.documentElement);
+        const headerH = parseFloat(root.getPropertyValue('--header-h')) || 64;
+        const hs = getComputedStyle(hero);
+        const lower = hero.querySelector('.heroLower');
+        const meta = hero.querySelector('.label');
+        const fixed = parseFloat(hs.paddingTop) + parseFloat(hs.paddingBottom)
+          + meta.offsetHeight + parseFloat(getComputedStyle(h1).marginTop) + lower.offsetHeight;
+        const availH = window.innerHeight - headerH - fixed;
+        const availW = h1.clientWidth;
+        const spans = Array.from(h1.children);
+        h1.classList.add('is-fit');
+        h1.style.setProperty('--hero-fs', '100px');
+        let best = null;
+        for (const lines of [2, 1]){
+          h1.classList.toggle('one-line', lines === 1);
+          const w = lines === 2
+            ? Math.max(...spans.map(el => el.getBoundingClientRect().width))
+            : spans[spans.length - 1].getBoundingClientRect().right - spans[0].getBoundingClientRect().left;
+          let fs = 100 * availW / w;
+          if (availH > 0) fs = Math.min(fs, availH / (lines * LH));
+          if (!best || fs > best.fs) best = {lines, fs};
+        }
+        h1.classList.toggle('one-line', best.lines === 1);
+        h1.style.setProperty('--hero-fs', Math.max(MIN, Math.floor(best.fs * 0.99)) + 'px');
+      }
+      let t = 0;
+      window.addEventListener('resize', () => { cancelAnimationFrame(t); t = requestAnimationFrame(fit); });
+      if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
+      fit();
+    })();
   </script>
   <script>
     /* ── 3D cylindrical carousel ─────────────────────────────────
@@ -735,7 +786,7 @@
 
       // Geometry (recomputed on resize)
       let W = 0, gap = 0, R = 0, step = 0, unit = 1;
-      const IMG_RATIO = 9 / 16;   // must match .cardImg aspect-ratio
+      const IMG_RATIO = 9 / 16;   // default .cardImg aspect-ratio
       const RADIUS_RATIO = 1.6;   // cylinder radius relative to card width: wide and open
       const FADE_FROM = 80, FADE_TO = 100; // degrees: fade only as cards turn edge-on
 
@@ -758,16 +809,34 @@
           return h;
         };
         W = Math.round(Math.min(vw * share, 760));
-        const fit = w => (avail - textH(w)) / IMG_RATIO;
+        // Very wide, short screens get a wider panel so cards can grow
+        const ratio = vw / vh >= 1.9 ? 1 / 2 : IMG_RATIO;
+        stage.style.setProperty('--img-ratio', ratio === IMG_RATIO ? '16 / 9' : '2 / 1');
+        const fit = w => (avail - textH(w)) / ratio;
         if (W > fit(W)) W = Math.round(fit(W));
         if (W > fit(W)) W = Math.round(fit(W));   // second pass: text reflows at the new width
         // Short, wide screens: keep cards large even if the section runs a little past the fold
         if (vw >= 1024) W = Math.max(W, Math.round(vw * 0.34));
         W = Math.max(240, W);
 
+        // Keep the angle between cards fixed so neighbours stay readable,
+        // and grow the cylinder's radius until each neighbour's outer edge
+        // runs past the screen edge. Large screens fill edge to edge.
+        step = (W + gap) / (W * RADIUS_RATIO);
+        const edge = r => {
+          const P = r * 1.5, hw = W * 0.48;
+          const x = r * Math.sin(step) + hw * Math.cos(step);
+          const z = r * (Math.cos(step) - 1) - hw * Math.sin(step);
+          return x * P / (P - z);
+        };
+        const goal = vw / 2 + W * 0.15;
         R = W * RADIUS_RATIO;
-        step = (W + gap) / R;        // angle between neighbours (radians), arc length = card + gap
-        unit = W + gap;              // drag pixels per card
+        if (edge(R) < goal){
+          let lo = R, hi = W * 4;
+          for (let k = 0; k < 24; k++){ const m = (lo + hi) / 2; if (edge(m) < goal) lo = m; else hi = m; }
+          R = hi;
+        }
+        unit = R * step;             // drag pixels per card (arc length)
         stage.style.setProperty('--card-w', W + 'px');
         stage.style.setProperty('--persp', Math.round(R * 1.5) + 'px');
 
